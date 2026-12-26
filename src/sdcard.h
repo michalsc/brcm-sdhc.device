@@ -39,6 +39,7 @@ struct SDCardBase {
     struct Device       sd_Device;
     struct ExecBase *   sd_SysBase;
     APTR                sd_ROMBase;
+    APTR                sd_TimerBase;
     APTR                sd_DeviceTreeBase;
     APTR                sd_MailBox;
     APTR                sd_SDHC;
