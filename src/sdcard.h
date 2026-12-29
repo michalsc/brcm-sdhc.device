@@ -42,6 +42,7 @@ struct SDCardBase {
     APTR                sd_TimerBase;
     APTR                sd_DeviceTreeBase;
     APTR                sd_MailBox;
+    APTR                sd_GPIO;
     APTR                sd_SDHC;
     APTR                sd_SDHOST;
     ULONG *             sd_Request;
@@ -115,6 +116,10 @@ struct SDCardBase {
     UBYTE               sd_ReadOnlyUnit0;
     UBYTE               sd_Verbose;
     UBYTE               sd_UseRawPutChar;
+
+    UBYTE               sd_LedPin;          /* 0 if there is no LED */
+    UBYTE               sd_LedActiveLow;
+    UBYTE               sd_LedPinFree;      /* the driver may set the function of the pin */
 
     struct Interrupt    sd_Interrupt;
 };

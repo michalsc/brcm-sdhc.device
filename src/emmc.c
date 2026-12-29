@@ -32,16 +32,6 @@ ULONG getclock(struct SDCardBase *SDCardBase)
     return clock;
 }
 
-void led(int on, struct SDCardBase *SDCardBase)
-{
-    if (on) {
-        wr32((APTR)0xf2200000, 0x1c, 1 << 29);
-    }
-    else {
-        wr32((APTR)0xf2200000, 0x28, 1 << 29);
-    }
-}
-
 int powerCycle(struct SDCardBase *SDCardBase)
 {
     struct ExecBase *SysBase = SDCardBase->sd_SysBase;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14.0)
-project(brcm-sdhc VERSION 1.10.0)
+project(brcm-sdhc VERSION 1.11.0)
 
 include(cmake/bin2h.cmake)
 include(cmake/verstring.cmake)
@@ -23,6 +23,7 @@ add_executable(brcm-sdhc.device
     src/io.c
     src/abortio.c
     src/mbox.c
+    src/hardware.c
     src/emmc.c
     src/sdhost.c
     src/unit_task.c

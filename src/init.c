@@ -53,35 +53,12 @@
 #include "sdcard.h"
 #include "emmc.h"
 #include "sdhost.h"
+#include "hardware.h"
 #include "mbox.h"
 #include "findtoken.h"
 
 extern const char deviceName[];
 extern const char deviceIdString[];
-
-/*
-    Some properties, like e.g. #size-cells, are not always available in a key, but in that case the properties
-    should be searched for in the parent. The process repeats recursively until either root key is found
-    or the property is found, whichever occurs first
-*/
-CONST_APTR GetPropValueRecursive(APTR key, CONST_STRPTR property, APTR DeviceTreeBase)
-{
-    do {
-        /* Find the property first */
-        APTR prop = DT_FindProperty(key, property);
-
-        if (prop)
-        {
-            /* If property is found, get its value and exit */
-            return DT_GetPropValue(prop);
-        }
-        
-        /* Property was not found, go to the parent and repeat */
-        key = DT_GetParent(key);
-    } while (key);
-
-    return NULL;
-}
 
 void delay(ULONG us, struct SDCardBase *SDCardBase)
 {
@@ -104,67 +81,6 @@ void delay(ULONG us, struct SDCardBase *SDCardBase)
 #endif
 }
 
-int strcmp(const char *s1, const char *s2)
-{
-    while (*s1 == *s2++)
-        if (*s1++ == '\0')
-            return (0);
-    return (*(const unsigned char *)s1 - *(const unsigned char *)(s2 - 1));
-}
-
-static APTR FindDevice(const char *name, APTR DeviceTreeBase)
-{
-    APTR result = NULL;
-    APTR key;
-
-    /* VideoCore address of the mailbox, translated to the m68k physical address below */
-    if ((key = DT_OpenKey("/__symbols__")) != NULL)
-    {
-        CONST_STRPTR timer_alias = DT_GetPropValue(DT_FindProperty(key, name));
-
-        DT_CloseKey(key);
-
-        if (timer_alias != NULL && (key = DT_OpenKey(timer_alias)) != NULL)
-        {
-            int address_cells = 1;
-            int cpu_address_cells = 1;
-
-            const ULONG *addr = GetPropValueRecursive(key, "#address-cells", DeviceTreeBase);
-            const ULONG *cpu_addr = DT_GetPropValue(DT_FindProperty(DT_OpenKey("/"), "#address-cells"));
-            const ULONG *reg = DT_GetPropValue(DT_FindProperty(key, "reg"));
-            APTR soc = DT_GetParent(key);
-            const ULONG *ranges = (soc != NULL) ? DT_GetPropValue(DT_FindProperty(soc, "ranges")) : NULL;
-
-            if (addr != NULL)
-                address_cells = *addr;
-
-            if (cpu_addr != NULL)
-                cpu_address_cells = *cpu_addr;
-
-            if (reg != NULL && ranges != NULL)
-            {
-                /* ranges is <child-address parent-address size>: the VideoCore side first, then the CPU side */
-                ULONG phys_vc4 = ranges[address_cells - 1];
-                ULONG phys_cpu = ranges[address_cells + cpu_address_cells - 1];
-                int i;
-                BOOL fits = TRUE;
-
-                /* Any non zero word above the lowest one of the CPU address is beyond 4 GB */
-                for (i = 0; i < cpu_address_cells - 1; i++)
-                {
-                    if (ranges[address_cells + i] != 0)
-                        fits = FALSE;
-                }
-
-                if (fits)
-                    result = (APTR)(reg[address_cells - 1] - phys_vc4 + phys_cpu);
-            }
-        }
-    }
-
-    return result;
-}
-
 APTR Init(struct ExecBase *SysBase asm("a6"))
 {
     struct DeviceTreeBase *DeviceTreeBase = NULL;
@@ -176,7 +92,8 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
 
     DeviceTreeBase = OpenResource("devicetree.resource");
 
-    if (DeviceTreeBase != NULL)
+    /* The functions which translate addresses came with version 2 */
+    if (DeviceTreeBase != NULL && ((struct Library *)DeviceTreeBase)->lib_Version >= 2)
     {
         APTR base_pointer = NULL;
     
@@ -244,7 +161,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             SDCardBase->sd_SysBase = SysBase;
             SDCardBase->sd_DeviceTreeBase = DeviceTreeBase;
 
-            SDCardBase->sd_TimerBase = FindDevice("system_timer", DeviceTreeBase);
+            find_hardware(SDCardBase, DeviceTreeBase);
 
             InitSemaphore(&SDCardBase->sd_Lock);
             SDCardBase->sd_Port.mp_Flags = PA_SIGNAL;
@@ -270,7 +187,6 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             /* Set SD functions in device base */
 #if USE_SDHOST
             SDCardBase->sd_PowerCycle = (APTR)sdhost_powerCycle;
-            SDCardBase->sd_SetLED = (APTR)sdhost_led;
             SDCardBase->sd_GetBaseClock = (APTR)sdhost_getclock;
             SDCardBase->sd_CardInit = (APTR)sdhost_card_init;
             SDCardBase->sd_CMD = (APTR)sdhost_cmd;
@@ -279,7 +195,6 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             SDCardBase->sd_Write = (APTR)sdhost_write;
 #else
             SDCardBase->sd_PowerCycle = (APTR)powerCycle;
-            SDCardBase->sd_SetLED = (APTR)led;
             SDCardBase->sd_GetBaseClock = (APTR)getclock;
             SDCardBase->sd_CMD = (APTR)cmd;
             SDCardBase->sd_CMD_int = (APTR)cmd_int;
@@ -287,18 +202,12 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             SDCardBase->sd_Read = (APTR)sd_read;
             SDCardBase->sd_Write = (APTR)sd_write;
 #endif
+            SDCardBase->sd_SetLED = (APTR)led;
             SDCardBase->sd_Delay = (APTR)delay;
 
             SumLibrary((struct Library*)SDCardBase);
 
             bug("[brcm-sdhc] DeviceBase at %08lx\n", (ULONG)SDCardBase);
-
-            const char *compatible = DT_GetPropValue(DT_FindProperty(DT_OpenKey("/"), "compatible"));
-            if (strcmp("raspberrypi,model-zero-2-w", compatible) == 0)
-            {
-                bug("[brcm-sdhc] Zero2-W detected, inverting LED logic\n");
-                SDCardBase->sd_SetLED = (APTR)sdhost_led_inverted;
-            }
 
             key = DT_OpenKey("/emu68/brcm-sdhc");
             if (!key) {
@@ -307,12 +216,12 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             }
             else
             {
-                if (strcmp(DT_GetPropValue(DT_FindProperty(key, "status")), "disabled") == 0) {
+                if (!DT_IsAvailable(key)) {
                     bug("[brcm-sdhc] brcm-sdhc.device disabled by user\n");
                     disabled = 1;
                 }
 
-                ULONG verbose = *(ULONG*)DT_GetPropValue(DT_FindProperty(key, "verbose"));
+                ULONG verbose = DT_GetPropULONG(key, "verbose", 0);
                 if (verbose > 10) {
                     verbose = 10;
                 }
@@ -327,7 +236,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
                     SDCardBase->sd_DisableHighSpeed = 1;
                 }
 
-                ULONG unit0 = *(ULONG*)DT_GetPropValue(DT_FindProperty(key, "whole-drive-access"));
+                ULONG unit0 = DT_GetPropULONG(key, "whole-drive-access", 1);
                 switch (unit0) {
                     case 1:
                         SDCardBase->sd_ReadOnlyUnit0 = 1;
@@ -348,7 +257,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
                         break;
                 }
 
-                ULONG clock = *(ULONG*)DT_GetPropValue(DT_FindProperty(key, "hs-clock-mhz"));
+                ULONG clock = DT_GetPropULONG(key, "hs-clock-mhz", 50);
                 if (clock != 50 && clock > 0 && clock < 200)
                 {
                     bug("[brcm-sdhc] Overclocking to %ld MHz requested\n", clock);
@@ -356,173 +265,29 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
                 }
             }
 
-            /* Get VC4 physical address of mailbox interface. Subsequently it will be translated to m68k physical address */
-            key = DT_OpenKey("/aliases");
-            if (key)
-            {
-                CONST_STRPTR mbox_alias = DT_GetPropValue(DT_FindProperty(key, "mailbox"));
-
-                DT_CloseKey(key);
-               
-                if (mbox_alias != NULL)
-                {
-                    key = DT_OpenKey(mbox_alias);
-
-                    if (key)
-                    {
-                        int size_cells = 1;
-                        int address_cells = 1;
-
-                        const ULONG * siz = GetPropValueRecursive(key, "#size_cells", DeviceTreeBase);
-                        const ULONG * addr = GetPropValueRecursive(key, "#address-cells", DeviceTreeBase);
-
-                        if (siz != NULL)
-                            size_cells = *siz;
-                        
-                        if (addr != NULL)
-                            address_cells = *addr;
-
-                        const ULONG *reg = DT_GetPropValue(DT_FindProperty(key, "reg"));
-
-                        SDCardBase->sd_MailBox = (APTR)reg[address_cells - 1];
-
-                        DT_CloseKey(key);
-                    }
-                }
-                DT_CloseKey(key);
+            if (SDCardBase->sd_Verbose > 0) {
+                bug("[brcm-sdhc] Mailbox at %08lx\n", (ULONG)SDCardBase->sd_MailBox);
+                bug("[brcm-sdhc] SDHC regs at %08lx\n", (ULONG)SDCardBase->sd_SDHC);
+                bug("[brcm-sdhc] SDHOST regs at %08lx\n", (ULONG)SDCardBase->sd_SDHOST);
+                bug("[brcm-sdhc] LED on GPIO %ld (0: none)\n", SDCardBase->sd_LedPin);
             }
 
-            /* Open /aliases and find out the "link" to the emmc */
-            key = DT_OpenKey("/aliases");
-            if (key)
+            /* Without the timer the first delay would never end, and the firmware tells the rate of the clock */
+            if (SDCardBase->sd_TimerBase == NULL || SDCardBase->sd_GPIO == NULL || SDCardBase->sd_MailBox == NULL)
             {
-                CONST_STRPTR mmc_alias = DT_GetPropValue(DT_FindProperty(key, "mmc"));
-
-                DT_CloseKey(key);
-               
-                if (mmc_alias != NULL)
-                {
-                    /* Open the alias and find out the MMIO VC4 physical base address */
-                    key = DT_OpenKey(mmc_alias);
-                    if (key) {
-                        int size_cells = 1;
-                        int address_cells = 1;
-
-                        const ULONG * siz = GetPropValueRecursive(key, "#size_cells", DeviceTreeBase);
-                        const ULONG * addr = GetPropValueRecursive(key, "#address-cells", DeviceTreeBase);
-
-                        if (siz != NULL)
-                            size_cells = *siz;
-                        
-                        if (addr != NULL)
-                            address_cells = *addr;
-
-                        const ULONG *reg = DT_GetPropValue(DT_FindProperty(key, "reg"));
-                        SDCardBase->sd_SDHC = (APTR)reg[address_cells - 1];
-                        DT_CloseKey(key);
-                    }
-                }               
-                DT_CloseKey(key);
+                bug("[brcm-sdhc] System timer, free GPIO pins or mailbox not found\n");
+                disabled = 1;
             }
 
-            /* Open /aliases and find out the "link" to the sdhost */
-            key = DT_OpenKey("/aliases");
-            if (key)
-            {
-                CONST_STRPTR sdhost_alias = DT_GetPropValue(DT_FindProperty(key, "sdhost"));
-
-                DT_CloseKey(key);
-               
-                if (sdhost_alias != NULL)
-                {
-                    /* Open the alias and find out the MMIO VC4 physical base address */
-                    key = DT_OpenKey(sdhost_alias);
-                    if (key) {
-                        int size_cells = 1;
-                        int address_cells = 1;
-
-                        const ULONG * siz = GetPropValueRecursive(key, "#size_cells", DeviceTreeBase);
-                        const ULONG * addr = GetPropValueRecursive(key, "#address-cells", DeviceTreeBase);
-
-                        if (siz != NULL)
-                            size_cells = *siz;
-                        
-                        if (addr != NULL)
-                            address_cells = *addr;
-
-                        const ULONG *reg = DT_GetPropValue(DT_FindProperty(key, "reg"));
-                        SDCardBase->sd_SDHOST = (APTR)reg[address_cells - 1];
-                        DT_CloseKey(key);
-                    }
-                }               
-                DT_CloseKey(key);
-            }
-
-            /* Open /soc key and learn about VC4 to CPU mapping. Use it to adjust the addresses obtained above */
-            key = DT_OpenKey("/soc");
-            if (key)
-            {
-                int size_cells = 1;
-                int address_cells = 1;
-                int cpu_address_cells = 1;
-
-                const ULONG * siz = GetPropValueRecursive(key, "#size_cells", DeviceTreeBase);
-                const ULONG * addr = GetPropValueRecursive(key, "#address-cells", DeviceTreeBase);
-                const ULONG * cpu_addr = DT_GetPropValue(DT_FindProperty(DT_OpenKey("/"), "#address-cells"));
-            
-                if (siz != NULL)
-                    size_cells = *siz;
-                
-                if (addr != NULL)
-                    address_cells = *addr;
-
-                if (cpu_addr != NULL)
-                    cpu_address_cells = *cpu_addr;
-
-                const ULONG *reg = DT_GetPropValue(DT_FindProperty(key, "ranges"));
-
-                ULONG phys_vc4 = reg[address_cells - 1];
-                ULONG phys_cpu = reg[address_cells + cpu_address_cells - 1];
-
-                SDCardBase->sd_MailBox = (APTR)((ULONG)SDCardBase->sd_MailBox - phys_vc4 + phys_cpu);
-                SDCardBase->sd_SDHC = (APTR)((ULONG)SDCardBase->sd_SDHC - phys_vc4 + phys_cpu);
-                SDCardBase->sd_SDHOST = (APTR)((ULONG)SDCardBase->sd_SDHOST - phys_vc4 + phys_cpu);
-
-                if (SDCardBase->sd_Verbose > 0) {
-                    bug("[brcm-sdhc] Mailbox at %08lx\n", (ULONG)SDCardBase->sd_MailBox);
-                    bug("[brcm-sdhc] SDHC regs at %08lx\n", (ULONG)SDCardBase->sd_SDHC);
-                    bug("[brcm-sdhc] SDHOST regs at %08lx\n", (ULONG)SDCardBase->sd_SDHOST);
-                }
-
-                DT_CloseKey(key);
-            }
-
-            /* If both sd_MailBox and sd_SDHC are set, everything went OK and now we can add the device */
-            if (SDCardBase->sd_MailBox != NULL && SDCardBase->sd_SDHC != NULL && disabled == 0)
+            /* If the registers of the controller are set, everything went OK and now we can add the device */
+            if ((USE_SDHOST ? SDCardBase->sd_SDHOST : SDCardBase->sd_SDHC) != NULL && disabled == 0)
             {
                 AddDevice((struct Device *)SDCardBase);
 
                 /* Turn the power/act led off */
                 SDCardBase->sd_SetLED(0, SDCardBase);
 
-                /* Select AF3 on GPIOs 48..53 for SDHC */
-                /* Select AF0 on GPIOs 48..53 for SDHOST */
-                ULONG tmp = rd32((APTR)0xf2200000, 0x10);
-                tmp &= 0x00ffffff;
-#if USE_SDHOST
-                tmp |= 0x24000000; //0x3f000000 - AF3, 0x24000000 - AF0;
-                wr32((APTR)0xf2200000, 0x10, tmp);
-                wr32((APTR)0xf2200000, 0x14, 0x924); // 0xfff - AF3, 0x924 - AF0;
-#else
-                tmp |= 0x3f000000; //0x3f000000 - AF3, 0x24000000 - AF0;
-                wr32((APTR)0xf2200000, 0x10, tmp);
-                wr32((APTR)0xf2200000, 0x14, 0xfff); // 0xfff - AF3, 0x924 - AF0;
-#endif
-                // LED is on GPIO29
-                tmp = rd32((APTR)0xf2200000, 0x08);
-                tmp &= ~(7 << 27);
-                tmp |= 1 << 27;
-                wr32((APTR)0xf2200000, 0x08, tmp);
+                set_up_pins(SDCardBase);
 
                 /* Enable EMMC/SDHOST clock */
                 SDCardBase->set_clock_state(1, 1, SDCardBase);

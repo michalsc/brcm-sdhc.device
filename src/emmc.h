@@ -5,7 +5,6 @@
 
 ULONG getclock(struct SDCardBase *SDCardBase);
 int powerCycle(struct SDCardBase *SDCardBase);
-void led(int on, struct SDCardBase *SDCardBase);
 void cmd_int(ULONG cmd, ULONG arg, ULONG timeout, struct SDCardBase *SDCardBase);
 void cmd(ULONG command, ULONG arg, ULONG timeout, struct SDCardBase *SDCardBase);
 int sd_card_init(struct SDCardBase *SDCardBase);
