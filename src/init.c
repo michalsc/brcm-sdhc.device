@@ -44,9 +44,11 @@
 #include <proto/exec.h>
 #include <proto/expansion.h>
 #include <proto/devicetree.h>
+#include <proto/mailbox.h>
 
 #include <libraries/configregs.h>
 #include <libraries/configvars.h>
+#include <resources/mailbox.h>
 
 #include <hardware/intbits.h>
 
@@ -54,7 +56,6 @@
 #include "emmc.h"
 #include "sdhost.h"
 #include "hardware.h"
-#include "mbox.h"
 #include "findtoken.h"
 
 extern const char deviceName[];
@@ -145,9 +146,6 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             SDCardBase->sd_ConfigDev = binding.cb_ConfigDev;
             SDCardBase->sd_ROMBase = binding.cb_ConfigDev->cd_BoardAddr;
 
-            SDCardBase->sd_RequestBase = AllocMem(256*4, MEMF_FAST);
-            SDCardBase->sd_Request = (ULONG *)(((intptr_t)SDCardBase->sd_RequestBase + 127) & ~127);
-
             SDCardBase->sd_Device.dd_Library.lib_Node.ln_Type = NT_DEVICE;
             SDCardBase->sd_Device.dd_Library.lib_Node.ln_Pri = SDCARD_PRIORITY;
             SDCardBase->sd_Device.dd_Library.lib_Node.ln_Name = (STRPTR)deviceName;
@@ -163,6 +161,14 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
 
             find_hardware(SDCardBase, DeviceTreeBase);
 
+            /* Before version 1.3 the calls do not tell that the firmware refused a request */
+            struct Library *MailboxBase = OpenResource(MAILBOXNAME);
+            if (MailboxBase != NULL &&
+                (MailboxBase->lib_Version > 1 || (MailboxBase->lib_Version == 1 && MailboxBase->lib_Revision >= 3)))
+            {
+                SDCardBase->sd_MailboxBase = MailboxBase;
+            }
+
             InitSemaphore(&SDCardBase->sd_Lock);
             SDCardBase->sd_Port.mp_Flags = PA_SIGNAL;
             SDCardBase->sd_Port.mp_SigBit = SIGBREAKB_CTRL_C;
@@ -174,15 +180,6 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             SDCardBase->sd_DoIO = int_do_io;
             extern const UWORD NSDSupported[];
             SDCardBase->sd_NSDSupported = (APTR)NSDSupported;
-
-            /* Set MBOX functions in device base */
-            SDCardBase->get_clock_rate = (APTR)get_clock_rate;
-            SDCardBase->set_clock_rate = (APTR)set_clock_rate;
-            SDCardBase->get_clock_state = (APTR)get_clock_state;
-            SDCardBase->set_clock_state = (APTR)set_clock_state;
-            SDCardBase->get_power_state = (APTR)get_power_state;
-            SDCardBase->set_power_state = (APTR)set_power_state;
-            SDCardBase->set_led_state = (APTR)set_led_state;
 
             /* Set SD functions in device base */
 #if USE_SDHOST
@@ -266,16 +263,15 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             }
 
             if (SDCardBase->sd_Verbose > 0) {
-                bug("[brcm-sdhc] Mailbox at %08lx\n", (ULONG)SDCardBase->sd_MailBox);
                 bug("[brcm-sdhc] SDHC regs at %08lx\n", (ULONG)SDCardBase->sd_SDHC);
                 bug("[brcm-sdhc] SDHOST regs at %08lx\n", (ULONG)SDCardBase->sd_SDHOST);
                 bug("[brcm-sdhc] LED on GPIO %ld (0: none)\n", SDCardBase->sd_LedPin);
             }
 
             /* Without the timer the first delay would never end, and the firmware tells the rate of the clock */
-            if (SDCardBase->sd_TimerBase == NULL || SDCardBase->sd_GPIO == NULL || SDCardBase->sd_MailBox == NULL)
+            if (SDCardBase->sd_TimerBase == NULL || SDCardBase->sd_GPIO == NULL || SDCardBase->sd_MailboxBase == NULL)
             {
-                bug("[brcm-sdhc] System timer, free GPIO pins or mailbox not found\n");
+                bug("[brcm-sdhc] System timer, free GPIO pins or mailbox.resource 1.3 not found\n");
                 disabled = 1;
             }
 
@@ -290,7 +286,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
                 set_up_pins(SDCardBase);
 
                 /* Enable EMMC/SDHOST clock */
-                SDCardBase->set_clock_state(1, 1, SDCardBase);
+                MB_SetClockState(MB_CLOCK_EMMC, 1);
 
                 /* Initialize the card */
                 if (0 == SDCardBase->sd_CardInit(SDCardBase))

@@ -41,12 +41,10 @@ struct SDCardBase {
     APTR                sd_ROMBase;
     APTR                sd_TimerBase;
     APTR                sd_DeviceTreeBase;
-    APTR                sd_MailBox;
+    APTR                sd_MailboxBase;     /* mailbox.resource, NULL if it is missing or older than 1.3 */
     APTR                sd_GPIO;
     APTR                sd_SDHC;
     APTR                sd_SDHOST;
-    ULONG *             sd_Request;
-    APTR                sd_RequestBase;
     ULONG               sd_SDHCClock;
 
     struct ConfigDev *  sd_ConfigDev;
@@ -60,15 +58,6 @@ struct SDCardBase {
 
     void              (*sd_DoIO)(struct IORequest *io, struct SDCardBase * SDCardBase);
     UWORD *             sd_NSDSupported;
-
-    /* MBox functions */
-    uint32_t          (*get_clock_rate)(uint32_t clock_id, struct SDCardBase * SDCardBase);
-    uint32_t          (*set_clock_rate)(uint32_t clock_id, uint32_t speed, struct SDCardBase * SDCardBase);
-    uint32_t          (*get_clock_state)(uint32_t id, struct SDCardBase * SDCardBase);
-    uint32_t          (*set_clock_state)(uint32_t id, uint32_t state, struct SDCardBase * SDCardBase);
-    uint32_t          (*get_power_state)(uint32_t id, struct SDCardBase * SDCardBase);
-    uint32_t          (*set_power_state)(uint32_t id, uint32_t state, struct SDCardBase * SDCardBase);
-    uint32_t          (*set_led_state)(uint32_t id, uint32_t state, struct SDCardBase * SDCardBase);
 
     /* SD Card related functions */
     ULONG             (*sd_GetBaseClock)(struct SDCardBase *);
@@ -146,12 +135,6 @@ void UnitTask();
 #define BASE_NEG_SIZE   (6 * 6)
 #define BASE_POS_SIZE   (sizeof(struct SDCardBase))
 
-uint32_t get_clock_rate(uint32_t clock_id, struct SDCardBase * SDCardBase);
-uint32_t get_max_clock_rate(uint32_t clock_id, struct SDCardBase * SDCardBase);
-uint32_t get_min_clock_rate(uint32_t clock_id, struct SDCardBase * SDCardBase);
-uint32_t set_clock_rate(uint32_t clock_id, uint32_t speed, struct SDCardBase * SDCardBase);
-uint32_t get_power_state(uint32_t id, struct SDCardBase * SDCardBase);
-uint32_t set_power_state(uint32_t id, uint32_t state, struct SDCardBase * SDCardBase);
 void int_do_io(struct IORequest *io , struct SDCardBase * SDCardBase);
 
 #define	EMMC_ARG2		0

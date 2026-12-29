@@ -84,7 +84,6 @@ void find_hardware(struct SDCardBase *SDCardBase, APTR DeviceTreeBase)
 {
     /* On an error the address is not changed, it stays NULL */
     DT_GetRegAddress(DT_FindKeyByCompatible(NULL, "brcm,bcm2835-system-timer"), 0, &SDCardBase->sd_TimerBase, NULL);
-    DT_GetRegAddress(DT_FindKeyByCompatible(NULL, "brcm,bcm2835-mbox"), 0, &SDCardBase->sd_MailBox, NULL);
     DT_GetRegAddress(DT_FindKeyByCompatible(NULL, "brcm,bcm2835-sdhost"), 0, &SDCardBase->sd_SDHOST, NULL);
 
     /* A second node for the same controller is for WiFi. The alias names the one of the card */
