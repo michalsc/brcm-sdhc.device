@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14.0)
-project(brcm-sdhc VERSION 1.10.0)
+project(brcm-sdhc VERSION 1.11.0)
 
 include(cmake/bin2h.cmake)
 include(cmake/verstring.cmake)
@@ -22,7 +22,7 @@ add_executable(brcm-sdhc.device
     src/beginio.c
     src/io.c
     src/abortio.c
-    src/mbox.c
+    src/hardware.c
     src/emmc.c
     src/sdhost.c
     src/unit_task.c
@@ -44,6 +44,6 @@ target_compile_definitions(brcm-sdhc.device PRIVATE
     SDCARD_REVISION=${CMAKE_PROJECT_VERSION_MINOR})
 target_include_directories(brcm-sdhc.device PRIVATE include)
 target_link_options(brcm-sdhc.device PRIVATE -ffreestanding -nostdlib -nostartfiles -s -Wl,-e_rom_start -Wl,-T${CMAKE_CURRENT_SOURCE_DIR}/ldscript.lds)
-target_link_libraries(brcm-sdhc.device devicetree)
+target_link_libraries(brcm-sdhc.device devicetree mailbox)
 
 set_target_properties(brcm-sdhc.device PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ldscript.lds)

@@ -50,9 +50,11 @@
 #include <proto/exec.h>
 #include <proto/expansion.h>
 #include <proto/devicetree.h>
+#include <proto/mailbox.h>
 
 #include <libraries/configregs.h>
 #include <libraries/configvars.h>
+#include <resources/mailbox.h>
 
 #include <stdint.h>
 #include "sdcard.h"
@@ -147,41 +149,29 @@
 
 #define HC_TIMEOUT_DEFAULT      0x00f00000
 
+/* The rate in Hz that the divider of the controller starts from, or 0 if the firmware refuses to tell it */
 ULONG sdhost_getclock(struct SDCardBase *SDCardBase)
 {
     struct ExecBase *SysBase = SDCardBase->sd_SysBase;
+    APTR MailboxBase = SDCardBase->sd_MailboxBase;
 
     ULONG clock = 0;
     
     do
     {
-        clock = SDCardBase->get_clock_rate(4, SDCardBase);
+        clock = MB_GetClockRate(MB_CLOCK_CORE);
     } while (clock == 0);
+
+    if (clock == MB_FAILED)
+    {
+        bug("[brcm-sdhc] The firmware does not tell the rate of the core clock\n");
+        return 0;
+    }
 
     if (SDCardBase->sd_Verbose)
         bug("[brcm-sdhc] sdhost_getclock returns %ld\n", clock);
 
     return clock;
-}
-
-void sdhost_led(int on, struct SDCardBase *SDCardBase)
-{
-    if (on) {
-        wr32((APTR)0xf2200000, 0x1c, 1 << 29);
-    }
-    else {
-        wr32((APTR)0xf2200000, 0x28, 1 << 29);
-    }
-}
-
-void sdhost_led_inverted(int on, struct SDCardBase *SDCardBase)
-{
-    if (on) {
-        wr32((APTR)0xf2200000, 0x28, 1 << 29);
-    }
-    else {
-        wr32((APTR)0xf2200000, 0x1c, 1 << 29);
-    }
 }
 
 static void sdhost_dump_regs(struct SDCardBase *SDCardBase)
@@ -265,13 +255,17 @@ int sdhost_powerCycle(struct SDCardBase *SDCardBase)
     return 0;
 }
 
-static void sdhost_set_clock_rate(ULONG freq, struct SDCardBase *SDCardBase)
+/* Returns 0 on success. Otherwise the clock of the card is unchanged */
+static int sdhost_set_clock_rate(ULONG freq, struct SDCardBase *SDCardBase)
 {
     APTR sc = SDCardBase->sd_SDHOST;
     struct ExecBase *SysBase = SDCardBase->sd_SysBase;
 
     ULONG clock = sdhost_getclock(SDCardBase);
     int divider;
+
+    if (clock == 0)
+        return -1;
 
     if (freq == 0)
         divider = HC_CLOCKDIVISOR_MAXVAL;
@@ -302,6 +296,8 @@ static void sdhost_set_clock_rate(ULONG freq, struct SDCardBase *SDCardBase)
 
     // Let the clock to stabilize
     SDCardBase->sd_Delay(250000, SDCardBase);
+
+    return 0;
 }
 
 int sdhost_transfer_block(int is_read, struct SDCardBase *SDCardBase)
@@ -545,7 +541,8 @@ int sdhost_card_init(struct SDCardBase *SDCardBase)
 
     sdhost_reset(SDCardBase);
 
-    sdhost_set_clock_rate(400000, SDCardBase);
+    if (sdhost_set_clock_rate(400000, SDCardBase) != 0)
+        return -1;
 
     // Put the SD card to idle state before continuing.
 

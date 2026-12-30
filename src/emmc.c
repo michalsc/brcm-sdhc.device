@@ -16,45 +16,43 @@
 #include <proto/exec.h>
 #include <proto/expansion.h>
 #include <proto/devicetree.h>
+#include <proto/mailbox.h>
 
 #include <libraries/configregs.h>
 #include <libraries/configvars.h>
+#include <resources/mailbox.h>
 
 #include <stdint.h>
 #include "sdcard.h"
 #include "emmc.h"
 
+/* What the firmware does with the power of the card: off or on, bit 1 asks it to wait until it is done */
+#define SD_POWER_OFF        2
+#define SD_POWER_ON         3
+
 ULONG getclock(struct SDCardBase *SDCardBase)
 {
-    ULONG clock = SDCardBase->get_clock_rate(1, SDCardBase);
-    if (clock == 0)
+    APTR MailboxBase = SDCardBase->sd_MailboxBase;
+    ULONG clock = MB_GetClockRate(MB_CLOCK_EMMC);
+    if (clock == 0 || clock == MB_FAILED)
         clock = 50000000;
     return clock;
-}
-
-void led(int on, struct SDCardBase *SDCardBase)
-{
-    if (on) {
-        wr32((APTR)0xf2200000, 0x1c, 1 << 29);
-    }
-    else {
-        wr32((APTR)0xf2200000, 0x28, 1 << 29);
-    }
 }
 
 int powerCycle(struct SDCardBase *SDCardBase)
 {
     struct ExecBase *SysBase = SDCardBase->sd_SysBase;
+    APTR MailboxBase = SDCardBase->sd_MailboxBase;
 
     bug("[brcm-sdhc] powerCycle\n");
 
     bug("[brcm-sdhc]   power OFF\n");
-    SDCardBase->set_power_state(0, 2, SDCardBase);
+    MB_SetPowerState(MB_POWER_SDCARD, SD_POWER_OFF);
 
     SDCardBase->sd_Delay(500000, SDCardBase);
 
     bug("[brcm-sdhc]   power ON\n");
-    return SDCardBase->set_power_state(0, 3, SDCardBase);
+    return MB_SetPowerState(MB_POWER_SDCARD, SD_POWER_ON);
 }
 
 void cmd_int(ULONG cmd, ULONG arg, ULONG timeout, struct SDCardBase *SDCardBase)
