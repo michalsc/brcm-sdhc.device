@@ -167,7 +167,8 @@ static APTR FindDevice(const char *name, APTR DeviceTreeBase)
 
 APTR Init(struct ExecBase *SysBase asm("a6"))
 {
-    struct DeviceTreeBase *DeviceTreeBase = NULL;
+    APTR DeviceTreeBase = NULL;
+    APTR MailboxBase = NULL;
     struct ExpansionBase *ExpansionBase = NULL;
     struct SDCardBase *SDCardBase = NULL;
     struct CurrentBinding binding;
@@ -175,8 +176,9 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
     bug("[brcm-sdhc] Init\n");
 
     DeviceTreeBase = OpenResource("devicetree.resource");
+    MailboxBase = OpenResource("mailbox.resource");
 
-    if (DeviceTreeBase != NULL)
+    if (DeviceTreeBase != NULL && MailboxBase != NULL)
     {
         APTR base_pointer = NULL;
     
@@ -228,9 +230,6 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             SDCardBase->sd_ConfigDev = binding.cb_ConfigDev;
             SDCardBase->sd_ROMBase = binding.cb_ConfigDev->cd_BoardAddr;
 
-            SDCardBase->sd_RequestBase = AllocMem(256*4, MEMF_FAST);
-            SDCardBase->sd_Request = (ULONG *)(((intptr_t)SDCardBase->sd_RequestBase + 127) & ~127);
-
             SDCardBase->sd_Device.dd_Library.lib_Node.ln_Type = NT_DEVICE;
             SDCardBase->sd_Device.dd_Library.lib_Node.ln_Pri = SDCARD_PRIORITY;
             SDCardBase->sd_Device.dd_Library.lib_Node.ln_Name = (STRPTR)deviceName;
@@ -243,6 +242,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
 
             SDCardBase->sd_SysBase = SysBase;
             SDCardBase->sd_DeviceTreeBase = DeviceTreeBase;
+            SDCardBase->sd_MailBoxBase = MailboxBase;
 
             SDCardBase->sd_TimerBase = FindDevice("system_timer", DeviceTreeBase);
 
@@ -356,42 +356,6 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
                 }
             }
 
-            /* Get VC4 physical address of mailbox interface. Subsequently it will be translated to m68k physical address */
-            key = DT_OpenKey("/aliases");
-            if (key)
-            {
-                CONST_STRPTR mbox_alias = DT_GetPropValue(DT_FindProperty(key, "mailbox"));
-
-                DT_CloseKey(key);
-               
-                if (mbox_alias != NULL)
-                {
-                    key = DT_OpenKey(mbox_alias);
-
-                    if (key)
-                    {
-                        int size_cells = 1;
-                        int address_cells = 1;
-
-                        const ULONG * siz = GetPropValueRecursive(key, "#size_cells", DeviceTreeBase);
-                        const ULONG * addr = GetPropValueRecursive(key, "#address-cells", DeviceTreeBase);
-
-                        if (siz != NULL)
-                            size_cells = *siz;
-                        
-                        if (addr != NULL)
-                            address_cells = *addr;
-
-                        const ULONG *reg = DT_GetPropValue(DT_FindProperty(key, "reg"));
-
-                        SDCardBase->sd_MailBox = (APTR)reg[address_cells - 1];
-
-                        DT_CloseKey(key);
-                    }
-                }
-                DT_CloseKey(key);
-            }
-
             /* Open /aliases and find out the "link" to the emmc */
             key = DT_OpenKey("/aliases");
             if (key)
@@ -484,12 +448,10 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
                 ULONG phys_vc4 = reg[address_cells - 1];
                 ULONG phys_cpu = reg[address_cells + cpu_address_cells - 1];
 
-                SDCardBase->sd_MailBox = (APTR)((ULONG)SDCardBase->sd_MailBox - phys_vc4 + phys_cpu);
                 SDCardBase->sd_SDHC = (APTR)((ULONG)SDCardBase->sd_SDHC - phys_vc4 + phys_cpu);
                 SDCardBase->sd_SDHOST = (APTR)((ULONG)SDCardBase->sd_SDHOST - phys_vc4 + phys_cpu);
 
                 if (SDCardBase->sd_Verbose > 0) {
-                    bug("[brcm-sdhc] Mailbox at %08lx\n", (ULONG)SDCardBase->sd_MailBox);
                     bug("[brcm-sdhc] SDHC regs at %08lx\n", (ULONG)SDCardBase->sd_SDHC);
                     bug("[brcm-sdhc] SDHOST regs at %08lx\n", (ULONG)SDCardBase->sd_SDHOST);
                 }
@@ -498,7 +460,7 @@ APTR Init(struct ExecBase *SysBase asm("a6"))
             }
 
             /* If both sd_MailBox and sd_SDHC are set, everything went OK and now we can add the device */
-            if (SDCardBase->sd_MailBox != NULL && SDCardBase->sd_SDHC != NULL && disabled == 0)
+            if (SDCardBase->sd_SDHC != NULL && disabled == 0)
             {
                 AddDevice((struct Device *)SDCardBase);
 

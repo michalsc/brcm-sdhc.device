@@ -41,11 +41,9 @@ struct SDCardBase {
     APTR                sd_ROMBase;
     APTR                sd_TimerBase;
     APTR                sd_DeviceTreeBase;
-    APTR                sd_MailBox;
+    APTR                sd_MailBoxBase;
     APTR                sd_SDHC;
     APTR                sd_SDHOST;
-    ULONG *             sd_Request;
-    APTR                sd_RequestBase;
     ULONG               sd_SDHCClock;
 
     struct ConfigDev *  sd_ConfigDev;
